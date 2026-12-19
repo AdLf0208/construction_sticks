@@ -1,0 +1,15 @@
+{
+  "addition": "#c:feathers",
+  "base": "constructionstick:copper_stick",
+  "result": {
+    "components": {
+      "constructionstick:upgrades": [
+        "constructionstick:angel"
+      ]
+    },
+    "count": 1,
+    "id": "constructionstick:copper_stick"
+  },
+  "template": "constructionstick:template_angel",
+  "type": "minecraft:smithing_transform"
+}

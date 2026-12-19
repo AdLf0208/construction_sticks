@@ -1,0 +1,15 @@
+{
+  "addition": "#c:obsidians/crying",
+  "base": "constructionstick:netherite_stick",
+  "result": {
+    "components": {
+      "constructionstick:upgrades": [
+        "constructionstick:unbreakable"
+      ]
+    },
+    "count": 1,
+    "id": "constructionstick:netherite_stick"
+  },
+  "template": "constructionstick:template_unbreakable",
+  "type": "minecraft:smithing_transform"
+}

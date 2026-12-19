@@ -1,0 +1,15 @@
+{
+  "addition": "#c:ender_pearls",
+  "base": "constructionstick:diamond_stick",
+  "result": {
+    "components": {
+      "constructionstick:upgrades": [
+        "constructionstick:replacement"
+      ]
+    },
+    "count": 1,
+    "id": "constructionstick:diamond_stick"
+  },
+  "template": "constructionstick:template_replacement",
+  "type": "minecraft:smithing_transform"
+}

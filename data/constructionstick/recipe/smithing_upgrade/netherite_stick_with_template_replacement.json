@@ -1,0 +1,15 @@
+{
+  "addition": "#c:ender_pearls",
+  "base": "constructionstick:netherite_stick",
+  "result": {
+    "components": {
+      "constructionstick:upgrades": [
+        "constructionstick:replacement"
+      ]
+    },
+    "count": 1,
+    "id": "constructionstick:netherite_stick"
+  },
+  "template": "constructionstick:template_replacement",
+  "type": "minecraft:smithing_transform"
+}

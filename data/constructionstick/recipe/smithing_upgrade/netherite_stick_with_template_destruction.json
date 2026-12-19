@@ -1,0 +1,15 @@
+{
+  "addition": "#c:storage_blocks/redstone",
+  "base": "constructionstick:netherite_stick",
+  "result": {
+    "components": {
+      "constructionstick:upgrades": [
+        "constructionstick:destruction"
+      ]
+    },
+    "count": 1,
+    "id": "constructionstick:netherite_stick"
+  },
+  "template": "constructionstick:template_destruction",
+  "type": "minecraft:smithing_transform"
+}

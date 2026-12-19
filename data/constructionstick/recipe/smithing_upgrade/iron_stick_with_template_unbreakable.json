@@ -1,0 +1,15 @@
+{
+  "addition": "#c:obsidians/crying",
+  "base": "constructionstick:iron_stick",
+  "result": {
+    "components": {
+      "constructionstick:upgrades": [
+        "constructionstick:unbreakable"
+      ]
+    },
+    "count": 1,
+    "id": "constructionstick:iron_stick"
+  },
+  "template": "constructionstick:template_unbreakable",
+  "type": "minecraft:smithing_transform"
+}

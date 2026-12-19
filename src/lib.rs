@@ -13,7 +13,9 @@
 pub mod runtime;
 pub mod support;
 
-use mod_api::{Hooks, Registrar, RegistrationContext};
+use mod_api::{
+    ComponentTypesEvent, Hooks, HostSide, RegisterConfigsEvent, Registrar, RegistrationContext,
+};
 
 /// The mod has no state of its own: every number is in the stick's tier
 /// ([`runtime`]) and everything else is derived from the click.
@@ -25,5 +27,30 @@ impl Hooks for Mod {
     /// Attach the stick behaviour to the five stick items the content declares.
     fn register(&self, registrar: &mut dyn Registrar, _context: &RegistrationContext) {
         support::register_sticks(registrar);
+    }
+
+    /// Declare the stick's option components (`match`, `lock`, `direction`,
+    /// `replace`, `random`, `upgrades`) before content loads: a component the
+    /// game does not know cannot be written on a stack or read from one.
+    fn component_types(&self, _context: &RegistrationContext, event: &mut ComponentTypesEvent<'_>) {
+        support::declare_components(event.types);
+    }
+
+    /// Register the port's config file (`constructionstick-common.toml`): the
+    /// game writes the upstream defaults where it is missing and watches it
+    /// for changes, which the stick's use reads per click.
+    fn register_configs(&self, _host: HostSide, event: &mut RegisterConfigsEvent<'_>) {
+        support::register_configs(event.configs);
+    }
+
+    /// The client half of the option action: the port's option keys cycle the
+    /// held stick's options through its own payload channel (upstream
+    /// `KeybindHandler`).
+    fn client_tick_pre(
+        &self,
+        host: &mut dyn mod_api::ClientHost,
+        _event: &mut mod_api::ClientTickPreEvent,
+    ) {
+        support::option_key(host);
     }
 }
