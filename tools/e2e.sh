@@ -252,6 +252,8 @@
 #   GAME=… SELFTEST=optionundoguardborder tools/e2e.sh
 #                                          # expects 3 restored wall blocks after the border-guarded undo, not 2: must FAIL
 #   GAME=… SELFTEST=angelfall tools/e2e.sh  # expects the falling angel click to place 1 block: must FAIL
+#   GAME=… SELFTEST=angelfallconfig tools/e2e.sh
+#                                          # expects AngelFalling=true to place 0 blocks: must FAIL
 #   GAME=… SELFTEST=angelairstate tools/e2e.sh
 #                                          # expects the north air-placed stair to face east (the source state): must FAIL
 #   GAME=… SELFTEST=orientation tools/e2e.sh
@@ -281,8 +283,8 @@
 # `ported`.
 set -euo pipefail
 
-CLONE=/home/adlf/Desktop/all_the_mods_10_rust_rewrite
-PORT=$CLONE/ports/constructionstick
+CLONE=${CLONE:-$PWD}
+PORT=${PORT:-$CLONE}
 # The control binary is shared at the campaign pin; the game is the launcher's build.
 CTL=${CTL:-$CLONE/ports/_shared/bin/horizon-ee172b7/horizon-ctl}
 GAME=${GAME:-}
@@ -484,6 +486,13 @@ EXPECT_FALL_PLACED=0
 if [ "$SELFTEST" = angelfall ]; then
     echo "(selftest: asserting the falling angel click placed 1 block, not 0)"
     EXPECT_FALL_PLACED=1
+fi
+# Phase 36d: AngelFalling=true lifts the fall guard in survival; the inversion
+# asserts that the config-lifted click still places 0 blocks.
+EXPECT_CONFIG_FALL_PLACED=1
+if [ "$SELFTEST" = angelfallconfig ]; then
+    echo "(selftest: asserting the AngelFalling=true falling click placed 0 blocks, not 1)"
+    EXPECT_CONFIG_FALL_PLACED=0
 fi
 # Phase 37: direction=player keeps vanilla's getStateForPlacement answer. The
 # clicked stair faces south while the player looks north, so the clicked-state
@@ -3066,6 +3075,149 @@ AngelFalling = false'
     [ "${damage_after:-none}" = 1 ] \
         || fail "the short-fall angel click carries damage ${damage_after:-none}, expected 1"
 
+    echo "== phase 36d: AngelFalling = true lifts the fall guard in survival =="
+    # Upstream ActionAngel.java:57: the guard is
+    # `!player.isCreative() && !ConstructionConfig.ANGEL_FALLING.get() &&
+    # player.fallDistance > 10`. Phase 36 proved the default (false) refusal in
+    # survival; here the same survival falling click with the config lifted
+    # must place one block, pay one off-hand stone and wear one damage.
+    write_config '[misc]
+AngelFalling = true'
+    rebuild_wall minecraft:stone
+    place_player_air
+    creative=$(ctl status | jq -r '.creative')
+    echo "  creative: $creative"
+    [ "$creative" = false ] \
+        || fail "the player is creative ($creative): the AngelFalling config bypass cannot be isolated"
+    option_stick constructionstick:upgrades '["constructionstick:angel"]'
+    ctl command "item replace entity @s weapon.offhand with minecraft:stone 3" >/dev/null
+    ctl wait 3
+    ctl fill -4 101 1 5 170 8 minecraft:air >/dev/null
+    ctl wait 2
+    box_before=$(box_blocks -4 101 1 5 170 8)
+    off_before=$(ctl inventory | jq -r '.offhand.count // 0')
+    damage_before=$(held_damage)
+    echo "  config file: $(tr '\n' ' ' < "$SCRATCH/game/config/constructionstick-common.toml")"
+    [ "$box_before" -eq 0 ] || fail "the config-lift box already holds $box_before block(s) before the click"
+    [ "$off_before" -eq 3 ] || fail "the off hand holds $off_before stone before the config-lift click, expected 3"
+    ctl command "tp @s 0 130 3" >/dev/null
+    ctl wait 2
+    fall_from=$(ctl state | jq -r '.player.position[1]')
+    dropped=$(python3 -c 'import sys; print(int(float(sys.argv[1]) - float(sys.argv[2])))' 130 "$fall_from")
+    [ "$dropped" -le 1 ] || fail "the teleport did not take: the player reads y=$fall_from, expected 130"
+    fall_y=$fall_from
+    fall_ground=true
+    for _ in $(seq 1 120); do
+        state=$(ctl state)
+        fall_y=$(printf '%s' "$state" | jq -r '.player.position[1]')
+        fall_ground=$(printf '%s' "$state" | jq -r '.player.on_ground')
+        dropped=$(python3 -c 'import sys; print(int(float(sys.argv[1]) - float(sys.argv[2])))' "$fall_from" "$fall_y")
+        if [ "$dropped" -ge 12 ]; then break; fi
+    done
+    echo "  config-lift fall: y $fall_from -> $fall_y (dropped $dropped blocks); on_ground=$fall_ground"
+    [ "$fall_ground" = false ] \
+        || fail "the player is on the ground, so the AngelFalling config bypass was not exercised"
+    [ "$dropped" -ge 12 ] \
+        || fail "the player dropped only $dropped blocks; the config bypass must be tested past the ten-block threshold"
+    [ "$dropped" -le 20 ] \
+        || fail "the player dropped $dropped blocks; the click must happen while the fall is survivable"
+    remaining=$(python3 -c 'import sys; print(int(float(sys.argv[1])) - 100)' "$fall_y")
+    [ "$remaining" -ge 8 ] \
+        || fail "only $remaining blocks above the platform at the config-lift click"
+    ctl use-item
+    ctl command "tp @s 0 100 3" >/dev/null
+    ctl wait 10
+    box_after=$(box_blocks -4 101 1 5 170 8)
+    off_after=$(ctl inventory | jq -r '.offhand.count // 0')
+    damage_after=$(held_damage)
+    health_after=$(ctl state | jq -r '.player.health // 0')
+    echo "  config-lift falling angel click: placed $((box_after - box_before)) block(s); off hand stone $off_before -> $off_after; damage ${damage_before:-none} -> ${damage_after:-none}; health $health_after"
+    python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) > 0 else 1)' "$health_after" \
+        || fail "the fall killed the player (health $health_after)"
+    [ $((box_after - box_before)) -eq "$EXPECT_CONFIG_FALL_PLACED" ] \
+        || fail "the AngelFalling=true falling click placed $((box_after - box_before)) block(s), expected $EXPECT_CONFIG_FALL_PLACED (config lift)"
+    [ $((off_before - off_after)) -eq "$EXPECT_CONFIG_FALL_PLACED" ] \
+        || fail "the AngelFalling=true falling click paid $((off_before - off_after)) off-hand stone, expected $EXPECT_CONFIG_FALL_PLACED"
+    if [ "$EXPECT_CONFIG_FALL_PLACED" -eq 1 ]; then
+        [ "${damage_after:-none}" = 1 ] \
+            || fail "the AngelFalling=true falling click carries damage ${damage_after:-none}, expected 1"
+    else
+        [ "${damage_after:-none}" = "${damage_before:-none}" ] \
+            || fail "the AngelFalling=true falling click wore the stick: ${damage_before:-none} -> ${damage_after:-none}"
+    fi
+    ctl screenshot "$SHOT_DIR/angel-fall-config.png" \
+        && echo "  screenshot: $SHOT_DIR/angel-fall-config.png" \
+        || echo "  screenshot unavailable (ctl screenshot failed; no visual claim)"
+
+    echo "== phase 36e: creative bypasses the fall guard with AngelFalling = false =="
+    # The other bypass branch: even with the config off, a creative player is
+    # never refused by the fall guard. Upstream's creative path pays no item and
+    # no durability (StickJob.doIt), so the off-hand stone and stick damage stay
+    # unchanged while one block is placed.
+    write_config '[misc]
+AngelFalling = false'
+    rebuild_wall minecraft:stone
+    place_player_air
+    option_stick constructionstick:upgrades '["constructionstick:angel"]'
+    ctl command "item replace entity @s weapon.offhand with minecraft:stone 3" >/dev/null
+    ctl wait 3
+    ctl command "gamemode creative @s" >/dev/null
+    ctl wait 3
+    creative=$(ctl status | jq -r '.creative')
+    echo "  creative: $creative"
+    [ "$creative" = true ] || fail "the player is not in creative ($creative)"
+    ctl fill -4 101 1 5 170 8 minecraft:air >/dev/null
+    ctl wait 2
+    box_before=$(box_blocks -4 101 1 5 170 8)
+    off_before=$(ctl inventory | jq -r '.offhand.count // 0')
+    damage_before=$(held_damage)
+    echo "  config file: $(tr '\n' ' ' < "$SCRATCH/game/config/constructionstick-common.toml")"
+    [ "$box_before" -eq 0 ] || fail "the creative-fall box already holds $box_before block(s) before the click"
+    [ "$off_before" -eq 3 ] || fail "the off hand holds $off_before stone before the creative falling click, expected 3"
+    ctl command "tp @s 0 130 3" >/dev/null
+    ctl wait 2
+    fall_from=$(ctl state | jq -r '.player.position[1]')
+    dropped=$(python3 -c 'import sys; print(int(float(sys.argv[1]) - float(sys.argv[2])))' 130 "$fall_from")
+    [ "$dropped" -le 1 ] || fail "the teleport did not take: the player reads y=$fall_from, expected 130"
+    fall_y=$fall_from
+    fall_ground=true
+    for _ in $(seq 1 120); do
+        state=$(ctl state)
+        fall_y=$(printf '%s' "$state" | jq -r '.player.position[1]')
+        fall_ground=$(printf '%s' "$state" | jq -r '.player.on_ground')
+        dropped=$(python3 -c 'import sys; print(int(float(sys.argv[1]) - float(sys.argv[2])))' "$fall_from" "$fall_y")
+        if [ "$dropped" -ge 12 ]; then break; fi
+    done
+    echo "  creative fall: y $fall_from -> $fall_y (dropped $dropped blocks); on_ground=$fall_ground"
+    [ "$fall_ground" = false ] \
+        || fail "the player is on the ground, so the creative fall bypass was not exercised"
+    [ "$dropped" -ge 12 ] \
+        || fail "the player dropped only $dropped blocks; the creative bypass must be tested past the ten-block threshold"
+    [ "$dropped" -le 20 ] \
+        || fail "the player dropped $dropped blocks; the click must happen while still high above the platform"
+    remaining=$(python3 -c 'import sys; print(int(float(sys.argv[1])) - 100)' "$fall_y")
+    [ "$remaining" -ge 8 ] \
+        || fail "only $remaining blocks above the platform at the creative-fall click"
+    ctl use-item
+    ctl command "tp @s 0 100 3" >/dev/null
+    ctl wait 10
+    box_after=$(box_blocks -4 101 1 5 170 8)
+    off_after=$(ctl inventory | jq -r '.offhand.count // 0')
+    damage_after=$(held_damage)
+    health_after=$(ctl state | jq -r '.player.health // 0')
+    echo "  creative falling angel click: placed $((box_after - box_before)) block(s); off hand stone $off_before -> $off_after; damage ${damage_before:-none} -> ${damage_after:-none}; health $health_after"
+    [ $((box_after - box_before)) -eq 1 ] \
+        || fail "the creative falling angel click placed $((box_after - box_before)) block(s), expected 1 (creative bypass)"
+    [ "$off_after" -eq "$off_before" ] \
+        || fail "the creative falling angel click paid $((off_before - off_after)) off-hand stone, expected 0 (creative pays nothing)"
+    [ "${damage_after:-none}" = "${damage_before:-none}" ] \
+        || fail "the creative falling angel click wore the stick: ${damage_before:-none} -> ${damage_after:-none}"
+    ctl screenshot "$SHOT_DIR/angel-fall-creative.png" \
+        && echo "  screenshot: $SHOT_DIR/angel-fall-creative.png" \
+        || echo "  screenshot unavailable (ctl screenshot failed; no visual claim)"
+    ctl command "gamemode survival @s" >/dev/null
+    ctl wait 3
+
     echo "== phase 37: direction=player keeps vanilla's getStateForPlacement orientation =="
     # PlaceSnapshot: player mode keeps the state vanilla's BlockPlaceContext
     # gives each cell (item.getBlock().getStateForPlacement(ctx)) instead of the
@@ -3184,6 +3336,6 @@ rm -rf "$SCRATCH" || true
 if [ "$COUNTERFACTUAL" = 1 ]; then
     echo "PASS (counterfactual, plain minecraft:stick): 0 blocks placed, 0 stone consumed"
 else
-    echo "PASS: the wooden stick filled 3 blocks in the clicked face's plane and consumed 3 stone; the stairs carried the clicked facing=north; a replaceable snow cell was filled; a world border at x=-2..2 refused every cell outside it; all ten carried recipes crafted with their ingredients consumed; the stick is one per stack, carried damage 3 after three blocks and broke on its 59th use after one more; a cow standing in a plane cell kept that cell air while the fill went around it; with no stone in the main inventory the off hand paid for all 3 blocks; dirt in the off hand overrode the stone wall as the source (placed 3 dirt with the main inventory empty and with 64 stone stocked, main stone untouched), and with no source anywhere nothing placed; a dirt wall was paid from grass_block items placing grass_block (similar supply), the plane grew over grass_block support, and cobblestone paid nothing for stone; a non_placable-tagged block (bedrock via a world data pack) placed and paid nothing while an unblocked off-hand source still placed on its wall; a match=exact stick drew no similar supply and grew over no similar support where the plain stick did both, a lock=vertical stick filled only the vertical column, and a lock that disallows the face placed nothing; the default stick filled a snow layer while a replace=false stick left it, placed nothing and paid nothing, yet still filled an air plane; a random stick drew its supply from the hotbar's block items, placing the held dirt on a stone wall where the plain stick placed nothing; a stick carrying the destruction upgrade removed 3 wall blocks with no supply, paying no item, dropping no item entity and wearing 3 damage while the same stick without the upgrade left the wall whole; and an angel stick clicked on the wall's south face placed one block on the far (north) side, paying one stone and wearing one damage, while the plain stick filled the south plane and left the far cell air; and a replacement stick swapped 3 wall blocks for the off-hand dirt (clicked cell dirt, no front plane, 3 dirt paid, 3 stone dropped, damage 3) while the plain stick with the same off hand built in front and left the wall whole; and an angel stick right-clicked into the air placed one block at round(playerCentre + look*2), paid one off-hand stone and wore one damage, while the plain stick placed nothing in the air; and a stick put through a real smithing table with template_angel and a feather came out carrying constructionstick:upgrades=[\"constructionstick:angel\"] (read back from the stack) and then placed the angel action's far cell, while the same table without the template produced no result and an already-upgraded stick was refused in the base slot; and a battery stick with 200 energy filled 3 blocks, drained 30 energy and kept its damage while a 20-energy stick placed only 2; and an unbreakable stick filled 3 blocks, paid 3 stone and carried no damage while a nearly spent one (damage 58) still placed 3 and kept its damage; and a config file was read: with the default config a cobblestone-only inventory paid nothing for a stone wall, a custom SimilarBlocks group made the same click place and pay 3 cobblestone, a limit = 5 tier override placed 5 blocks and a MaxRange = 1 override placed only the 3x3 within one block (9, not 15); and the block-entity list filtered sources: a random stick drew a chest source, placing and paying 3 chests under the default config, while BEList = [\"minecraft\"] blocked the same source (0 placed, 0 paid); and the direction option chose the placed orientation per cell: the target stick copied each supporting stair's facing (east at the east support, west at the west) while the player stick kept the clicked facing=north; and a bundle in the inventory supplied the stick: the click placed 3 blocks from its contents and a second click on a fresh plane placed nothing once it was drained; and a shulker box's container component supplied the stick the same way: 3 blocks placed from its 3 stone and a second click on a fresh plane added nothing once it was drained; and a stick job played the first placed block's place sound once (the ctl status heard map counted it) while a plain stick click played none; and the option keys cycled the held stick's components: lock nolock -> horizontal -> vertical, match similar -> any -> exact, replace 1 -> 0 and random 0 -> 1; and the upgrade key rotated the stick's upgrade list from angel,destruction to destruction,angel, after which one click removed the whole three-block wall and left the angel far cell air; and the undo key reverted a 3-block placement to air and returned its 3 stone items; and the undo key restored a 3-block destruction (wall stone 3 -> 0 -> 3, the clicked cell stone again) without returning an item; and the undo's guard left a cell the player had occupied unrestored (2 of the wall's 3 blocks restored, the player's block kept) while the history entry held the blocked cell for a second undo that restored it; and the undo's guard left the cell of a colliding cow air (2 of the wall's 3 blocks restored, the cow still there) while the entry kept it for a second undo that restored the third after the cow was gone; and a creative player's undo bypassed the guard, restoring all 3 wall blocks over the player's dirt block and a colliding cow; and an undo at the world border refused exactly the cell outside it even for a creative player (2 of the wall's 3 blocks restored, the outside cell air) while the entry kept it for a second undo after the border widened that restored the third; and every one of the 25 smithing upgrade recipes (5 stick tiers x 5 templates) applied in a real smithing table with the result slot's id and the constructionstick:upgrades component asserted, after which each template's smithed stick ran its action: destruction removed the 3-block wall, battery placed 3 blocks from the base's inherited 200 energy (drained to 170, no damage), replacement swapped the clicked cell for the off-hand dirt, unbreakable placed 3 blocks at damage 58 without wearing, and angel placed the far cell without filling the clicked plane; and a falling player's angel air click placed nothing, paid nothing and wore nothing (the fall guard, the exact host fallDistance > 10 rule) while the same click from the ground placed one block at round(centre + look*2), paid one stone and wore one damage, and a short fall (under ten blocks) clicked while airborne still placed one block, paid one stone and wore one damage (the old on_ground approximation refused every airborne player); and the angel air path built vanilla's placement state from the air click: a stair clicked into the air looking north was placed facing=north and one looking south facing=south (the stair source's default state is facing=east), with the readout naming the same placement state"
+    echo "PASS: the wooden stick filled 3 blocks in the clicked face's plane and consumed 3 stone; the stairs carried the clicked facing=north; a replaceable snow cell was filled; a world border at x=-2..2 refused every cell outside it; all ten carried recipes crafted with their ingredients consumed; the stick is one per stack, carried damage 3 after three blocks and broke on its 59th use after one more; a cow standing in a plane cell kept that cell air while the fill went around it; with no stone in the main inventory the off hand paid for all 3 blocks; dirt in the off hand overrode the stone wall as the source (placed 3 dirt with the main inventory empty and with 64 stone stocked, main stone untouched), and with no source anywhere nothing placed; a dirt wall was paid from grass_block items placing grass_block (similar supply), the plane grew over grass_block support, and cobblestone paid nothing for stone; a non_placable-tagged block (bedrock via a world data pack) placed and paid nothing while an unblocked off-hand source still placed on its wall; a match=exact stick drew no similar supply and grew over no similar support where the plain stick did both, a lock=vertical stick filled only the vertical column, and a lock that disallows the face placed nothing; the default stick filled a snow layer while a replace=false stick left it, placed nothing and paid nothing, yet still filled an air plane; a random stick drew its supply from the hotbar's block items, placing the held dirt on a stone wall where the plain stick placed nothing; a stick carrying the destruction upgrade removed 3 wall blocks with no supply, paying no item, dropping no item entity and wearing 3 damage while the same stick without the upgrade left the wall whole; and an angel stick clicked on the wall's south face placed one block on the far (north) side, paying one stone and wearing one damage, while the plain stick filled the south plane and left the far cell air; and a replacement stick swapped 3 wall blocks for the off-hand dirt (clicked cell dirt, no front plane, 3 dirt paid, 3 stone dropped, damage 3) while the plain stick with the same off hand built in front and left the wall whole; and an angel stick right-clicked into the air placed one block at round(playerCentre + look*2), paid one off-hand stone and wore one damage, while the plain stick placed nothing in the air; and a stick put through a real smithing table with template_angel and a feather came out carrying constructionstick:upgrades=[\"constructionstick:angel\"] (read back from the stack) and then placed the angel action's far cell, while the same table without the template produced no result and an already-upgraded stick was refused in the base slot; and a battery stick with 200 energy filled 3 blocks, drained 30 energy and kept its damage while a 20-energy stick placed only 2; and an unbreakable stick filled 3 blocks, paid 3 stone and carried no damage while a nearly spent one (damage 58) still placed 3 and kept its damage; and a config file was read: with the default config a cobblestone-only inventory paid nothing for a stone wall, a custom SimilarBlocks group made the same click place and pay 3 cobblestone, a limit = 5 tier override placed 5 blocks and a MaxRange = 1 override placed only the 3x3 within one block (9, not 15); and the block-entity list filtered sources: a random stick drew a chest source, placing and paying 3 chests under the default config, while BEList = [\"minecraft\"] blocked the same source (0 placed, 0 paid); and the direction option chose the placed orientation per cell: the target stick copied each supporting stair's facing (east at the east support, west at the west) while the player stick kept the clicked facing=north; and a bundle in the inventory supplied the stick: the click placed 3 blocks from its contents and a second click on a fresh plane placed nothing once it was drained; and a shulker box's container component supplied the stick the same way: 3 blocks placed from its 3 stone and a second click on a fresh plane added nothing once it was drained; and a stick job played the first placed block's place sound once (the ctl status heard map counted it) while a plain stick click played none; and the option keys cycled the held stick's components: lock nolock -> horizontal -> vertical, match similar -> any -> exact, replace 1 -> 0 and random 0 -> 1; and the upgrade key rotated the stick's upgrade list from angel,destruction to destruction,angel, after which one click removed the whole three-block wall and left the angel far cell air; and the undo key reverted a 3-block placement to air and returned its 3 stone items; and the undo key restored a 3-block destruction (wall stone 3 -> 0 -> 3, the clicked cell stone again) without returning an item; and the undo's guard left a cell the player had occupied unrestored (2 of the wall's 3 blocks restored, the player's block kept) while the history entry held the blocked cell for a second undo that restored it; and the undo's guard left the cell of a colliding cow air (2 of the wall's 3 blocks restored, the cow still there) while the entry kept it for a second undo that restored the third after the cow was gone; and a creative player's undo bypassed the guard, restoring all 3 wall blocks over the player's dirt block and a colliding cow; and an undo at the world border refused exactly the cell outside it even for a creative player (2 of the wall's 3 blocks restored, the outside cell air) while the entry kept it for a second undo after the border widened that restored the third; and every one of the 25 smithing upgrade recipes (5 stick tiers x 5 templates) applied in a real smithing table with the result slot's id and the constructionstick:upgrades component asserted, after which each template's smithed stick ran its action: destruction removed the 3-block wall, battery placed 3 blocks from the base's inherited 200 energy (drained to 170, no damage), replacement swapped the clicked cell for the off-hand dirt, unbreakable placed 3 blocks at damage 58 without wearing, and angel placed the far cell without filling the clicked plane; and a falling player's angel air click placed nothing, paid nothing and wore nothing (the fall guard, the exact host fallDistance > 10 rule) while the same click from the ground placed one block at round(centre + look*2), paid one stone and wore one damage, and a short fall (under ten blocks) clicked while airborne still placed one block, paid one stone and wore one damage (the old on_ground approximation refused every airborne player); and the angel air path built vanilla's placement state from the air click: a stair clicked into the air looking north was placed facing=north and one looking south facing=south (the stair source's default state is facing=east), with the readout naming the same placement state; and both bypass branches of the exact fall guard were proven in game: with [misc] AngelFalling = true a survival player falling past ten blocks placed one block, paid one off-hand stone and wore one damage, while with AngelFalling = false a creative player falling past ten blocks placed one block and paid no item and no damage"
 fi
 echo "EXIT:0"
