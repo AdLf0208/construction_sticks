@@ -13,12 +13,37 @@
 # (ARCHITECTURE.md §8).
 id = "constructionstick"
 name = "Construction Sticks"
-version = "0.2.5"
+version = "0.2.34"
 description = """A port of Construction Sticks for Horizon: a construction stick right-clicked on a
 block fills the face's plane with copies of the clicked block, bounded by the stick's tier
 (3/9/27/128/1024 blocks), its remaining durability and the player's supply, paying one item of the
-block's kind and one durability per placed block. The angel, destruction and replacement modes, the upgrade
-templates, the battery and the options screen/undo are not ported yet."""
+block's kind and one durability per placed block. A stick carrying the destruction upgrade removes
+matching blocks of the clicked plane instead (voiding them, one durability each), and a stick
+carrying the angel upgrade places one block on the far side of the row the player looks at, or
+two blocks along the look when right-clicked into the air, and a stick carrying the replacement
+upgrade swaps matching blocks of the clicked plane for the off-hand block. The upgrade
+templates apply in a smithing table. A battery stick stores energy in its
+`constructionstick:battery` component and spends 10 per placed block instead of durability
+(the buffer is exposed as the item energy capability, so another mod can charge it). A stick
+carrying the unbreakable upgrade never wears and has unlimited uses, and the battery and
+unbreakable upgrades are mutually incompatible. Its config file
+(constructionstick-common.toml) sets the tiers, the similar-block groups, the maximum
+placement range, the angel's fall guard and the block-entity list, read on every use.
+A stick's `direction` option copies the supporting block's orientation onto each placed
+cell (`target`, the default) or keeps vanilla's `getStateForPlacement` answer for that
+cell (`player`); the base state of every placement is that vanilla answer, computed
+through the pin's `state_for_placement` query, and a cell whose state cannot survive
+there or is obstructed is skipped. The angel's right click into the air builds the
+same placement context from its miss hit result (upstream `getSnapshotsFromAir`).
+Container items in the inventory (bundles, a mod item's declared container slots)
+supply the stick: their contents are counted and spent from the container.
+A job that executed at least one block plays the first executed block's place
+sound once (upstream StickJob), on the blocks channel at the player's position.
+The option keys (O direction, K lock, M match, R replace, V random, U upgrade) cycle the held stick's
+options through its own payload channel, and the undo key (Z) reverts the player's newest job from a
+saved per-player history, returning its items; a cell the world no longer allows to be restored
+(occupied, protected, a colliding entity) is kept in the history for a later undo. The options
+screen is not ported yet."""
 authors = ["Mrbysco", "AdLf0208"]
 # The content API: exact and checked. This package ships carried content beside its code,
 # so the capability is a real claim; it is also the one value the manifest schema has.
@@ -29,6 +54,6 @@ side = "both"
 capabilities = ["registries"]
 
 [native]
-game = "26.3"
-horizon = "0a875da91dbb0fdcb7ba8c42c11341aa229af51a"
-mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"
+game = "26.4.1"
+horizon = "ee172b7b26ebc080a62d0914363e5e3c4de68c84"
+mixins = "4b21053b491513f3991272cca1898e39889de06c"

@@ -1,5 +1,4 @@
 {
-  "parent": "minecraft:recipes/root",
   "criteria": {
     "has_addition": {
       "conditions": {
@@ -33,11 +32,12 @@
     },
     "has_the_recipe": {
       "conditions": {
-        "recipe": "constructionstick:smithing_upgrade/netherite_stick_with_template_unbreakable"
+        "recipes": "constructionstick:smithing_upgrade/netherite_stick_with_template_unbreakable"
       },
       "trigger": "minecraft:recipe_unlocked"
     }
   },
+  "parent": "minecraft:recipes/root",
   "requirements": [
     [
       "has_the_recipe",

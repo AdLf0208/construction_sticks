@@ -1,5 +1,4 @@
 {
-  "parent": "minecraft:recipes/root",
   "criteria": {
     "has_addition": {
       "conditions": {
@@ -33,11 +32,12 @@
     },
     "has_the_recipe": {
       "conditions": {
-        "recipe": "constructionstick:smithing_upgrade/diamond_stick_with_template_destruction"
+        "recipes": "constructionstick:smithing_upgrade/diamond_stick_with_template_destruction"
       },
       "trigger": "minecraft:recipe_unlocked"
     }
   },
+  "parent": "minecraft:recipes/root",
   "requirements": [
     [
       "has_the_recipe",

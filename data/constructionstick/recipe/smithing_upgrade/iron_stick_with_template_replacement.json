@@ -1,0 +1,17 @@
+{
+  "addition": "#c:ender_pearls",
+  "base": "constructionstick:iron_stick",
+  "result": {
+    "components": {
+      "minecraft:custom_data": {
+        "constructionstick:upgrades": [
+          "constructionstick:replacement"
+        ]
+      }
+    },
+    "count": 1,
+    "id": "constructionstick:iron_stick"
+  },
+  "template": "constructionstick:template_replacement",
+  "type": "minecraft:smithing_transform"
+}

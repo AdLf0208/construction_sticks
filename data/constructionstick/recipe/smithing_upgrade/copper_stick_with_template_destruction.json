@@ -1,0 +1,17 @@
+{
+  "addition": "#c:storage_blocks/redstone",
+  "base": "constructionstick:copper_stick",
+  "result": {
+    "components": {
+      "minecraft:custom_data": {
+        "constructionstick:upgrades": [
+          "constructionstick:destruction"
+        ]
+      }
+    },
+    "count": 1,
+    "id": "constructionstick:copper_stick"
+  },
+  "template": "constructionstick:template_destruction",
+  "type": "minecraft:smithing_transform"
+}

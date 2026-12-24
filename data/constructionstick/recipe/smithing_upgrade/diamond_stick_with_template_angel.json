@@ -1,0 +1,17 @@
+{
+  "addition": "#c:feathers",
+  "base": "constructionstick:diamond_stick",
+  "result": {
+    "components": {
+      "minecraft:custom_data": {
+        "constructionstick:upgrades": [
+          "constructionstick:angel"
+        ]
+      }
+    },
+    "count": 1,
+    "id": "constructionstick:diamond_stick"
+  },
+  "template": "constructionstick:template_angel",
+  "type": "minecraft:smithing_transform"
+}

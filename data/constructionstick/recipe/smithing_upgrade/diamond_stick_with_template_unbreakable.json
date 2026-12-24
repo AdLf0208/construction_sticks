@@ -1,0 +1,17 @@
+{
+  "addition": "#c:obsidians/crying",
+  "base": "constructionstick:diamond_stick",
+  "result": {
+    "components": {
+      "minecraft:custom_data": {
+        "constructionstick:upgrades": [
+          "constructionstick:unbreakable"
+        ]
+      }
+    },
+    "count": 1,
+    "id": "constructionstick:diamond_stick"
+  },
+  "template": "constructionstick:template_unbreakable",
+  "type": "minecraft:smithing_transform"
+}

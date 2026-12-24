@@ -1,0 +1,17 @@
+{
+  "addition": "#c:storage_blocks/copper",
+  "base": "constructionstick:iron_stick",
+  "result": {
+    "components": {
+      "minecraft:custom_data": {
+        "constructionstick:upgrades": [
+          "constructionstick:battery"
+        ]
+      }
+    },
+    "count": 1,
+    "id": "constructionstick:iron_stick"
+  },
+  "template": "constructionstick:template_battery",
+  "type": "minecraft:smithing_transform"
+}
