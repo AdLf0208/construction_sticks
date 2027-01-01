@@ -730,6 +730,25 @@ fn container_contents(stack: &ItemStack) -> Vec<runtime::ContainerEntry> {
     }
 }
 
+/// Whether a stack carries contents or other data of its own (a filled shulker
+/// box, a beehive, a mod's storage): placing it as a plain block would lose them.
+fn carries_something(stack: &ItemStack) -> bool {
+    [
+        "minecraft:container",
+        "minecraft:bundle_contents",
+        "minecraft:block_entity_data",
+        "minecraft:custom_data",
+        "minecraft:bees",
+    ]
+    .into_iter()
+    .filter_map(|id| ItemResource::of(stack).component(&ComponentId::new(id)?))
+    .any(|value| match value {
+        Tag::List(entries) => !entries.is_empty(),
+        Tag::Compound(entries) => !entries.is_empty(),
+        _ => true,
+    })
+}
+
 /// How many of `item` a stack's container component holds.
 fn component_count(host: &dyn Host, stack: &ItemStack, item: ItemKey) -> u32 {
     runtime::container_total(&container_contents(stack), &item.id(host))
@@ -856,7 +875,7 @@ fn count_items_by_pool(host: &mut dyn ServerHost, player: PlayerRef, item: ItemK
         if !in_main && !in_off_hand {
             continue;
         }
-        let count = if stack.item() == item {
+        let count = if stack.item() == item && !carries_something(stack) {
             stack.count()
         } else if stack.count() == 1 {
             // A container item: its capability handler first (a bundle), else
@@ -930,7 +949,7 @@ fn take_planned(
         if *want == 0 {
             continue;
         }
-        if stack.item() == item {
+        if stack.item() == item && !carries_something(stack) {
             let take = stack.count().min(*want);
             let left = stack.count() - take;
             let next = if left == 0 {
@@ -1328,8 +1347,14 @@ fn apply_option(host: &mut dyn ServerHost, player: PlayerRef, option: &str) {
     let Ok(resource) = resource else {
         return;
     };
-    let _ =
-        host.transaction(|host, tx| Ok::<bool, ()>(place.exchange(host, tx, &resource, 1) == 1));
+    // Edited in place: an exchange leaves a creative hand as it is and adds a second stick.
+    let _ = host.transaction(|host, tx| {
+        Ok::<bool, ()>(place.edit(host, tx, |held| {
+            if let Some(changed) = resource.to_stack(held.count()) {
+                *held = changed;
+            }
+        }))
+    });
 }
 
 /// The server half of the option action: the client sends the option's key
@@ -1618,7 +1643,14 @@ fn undo_last(host: &mut dyn ServerHost, player: PlayerRef) {
         return;
     }
     let creative = player.is_creative(&*host).unwrap_or(false);
-    let attempt = {
+    // What a placement put down: only that is taken back and paid back, not what was mined or
+    // built over since.
+    let placed = if job.guarded {
+        Vec::new()
+    } else {
+        job.cells.clone()
+    };
+    let runtime::UndoAttempt { steps, mut kept } = {
         let mut world = UndoWorld {
             host,
             level,
@@ -1627,13 +1659,29 @@ fn undo_last(host: &mut dyn ServerHost, player: PlayerRef) {
         runtime::undo_attempt(&mut world, job, creative)
     };
     let flags = BlockUpdateFlags::NEIGHBORS | BlockUpdateFlags::CLIENTS;
-    for step in &attempt.steps {
+    for step in &steps {
         let Some(state) = host.block_state_id(&step.state) else {
             continue;
         };
+        let cell = placed.iter().find(|cell| cell.pos == step.pos);
+        if let Some(cell) = cell {
+            let Some(now) = level.block(&*host, step.pos) else {
+                // Not loaded: a later undo may still reach it.
+                kept.push(cell.clone());
+                continue;
+            };
+            if now.id(&*host) != runtime::block_of(&cell.after) {
+                continue;
+            }
+            if player.may_interact(&*host, step.pos) == Some(false) {
+                kept.push(cell.clone());
+                continue;
+            }
+        }
         // Upstream gives an item back only when the snapshot's restore
         // succeeded: a write the level refuses returns nothing.
-        if level.set_block(host, step.pos, state, flags).is_err() {
+        if level.set_block(host, step.pos, state, flags) != Ok(true) {
+            kept.extend(cell.cloned());
             continue;
         }
         if let Some(cost) = &step.cost
@@ -1643,7 +1691,7 @@ fn undo_last(host: &mut dyn ServerHost, player: PlayerRef) {
             let _ = player.give_stack(host, stack);
         }
     }
-    history.settle_last(attempt.kept);
+    history.settle_last(kept);
     let _ = UNDO_HISTORY.set(host.attachments(), holder, history);
 }
 
@@ -1952,7 +2000,8 @@ fn may_write(
 /// target` (the default) it with the supporting block's orientation properties
 /// copied over (upstream `PlaceSnapshot`). Without an origin (an unreadable
 /// rotation) the source state is the base. The support copy reads the block
-/// behind the cell at `cell − normal`.
+/// behind the cell at `cell − normal`. None when the game's own placement says
+/// the block can't go there, as a door with no room for its upper half.
 fn cell_state(
     host: &mut dyn ServerHost,
     level: LevelRef,
@@ -1961,7 +2010,7 @@ fn cell_state(
     base: BlockState,
     origin: Option<&PlacementOrigin>,
     item: ItemKey,
-) -> (BlockState, BlockState) {
+) -> Option<(BlockState, BlockState)> {
     let placement = match origin {
         Some(origin) => {
             let replace_clicked = level
@@ -1970,18 +2019,19 @@ fn cell_state(
             let context = origin.context(cell, item, replace_clicked);
             match level.state_for_placement(&mut *host, base.block(), &context) {
                 Ok(Some(state)) => state,
-                // None is vanilla's null (nothing goes there) and an error is
-                // an unavailable answer: this port's rule keeps the base then.
-                _ => base,
+                // None is vanilla's null: nothing goes there.
+                Ok(None) => return None,
+                // An unavailable answer: this port's rule keeps the base then.
+                Err(_) => base,
             }
         }
         None => base,
     };
     let Some(SupportCopy { direction, normal }) = support_copy else {
-        return (placement, placement);
+        return Some((placement, placement));
     };
     if direction != runtime::Direction::Target {
-        return (placement, placement);
+        return Some((placement, placement));
     }
     let support_pos = [
         cell[0] - normal[0],
@@ -1989,21 +2039,21 @@ fn cell_state(
         cell[2] - normal[2],
     ];
     let Some(support) = level.block_state(host, support_pos) else {
-        return (placement, placement);
+        return Some((placement, placement));
     };
     let Some(placement_text) = host.block_state_string(placement) else {
-        return (placement, placement);
+        return Some((placement, placement));
     };
     let Some(support_text) = host.block_state_string(support) else {
-        return (placement, placement);
+        return Some((placement, placement));
     };
     let Some(oriented) = runtime::orient(direction, &placement_text, &support_text) else {
-        return (placement, placement);
+        return Some((placement, placement));
     };
-    (
+    Some((
         placement,
         host.block_state_id(&oriented).unwrap_or(placement),
-    )
+    ))
 }
 
 /// Play the place sound of the first block a job executed, once: upstream
@@ -2118,7 +2168,7 @@ fn place(
             };
             let source = &mut sources[index];
             let (state, item) = (source.state, source.item);
-            let (placement_state, state) = cell_state(
+            let Some((placement_state, state)) = cell_state(
                 &mut *host,
                 level,
                 *cell,
@@ -2126,7 +2176,9 @@ fn place(
                 state,
                 origin.as_ref(),
                 item,
-            );
+            ) else {
+                continue 'cells;
+            };
             // Vanilla's own two checks before a placement (upstream PlaceSnapshot
             // runs them too): the state must survive at the cell and no building
             // entity may overlap it. An unavailable answer never refuses a cell
@@ -2146,10 +2198,7 @@ fn place(
             let before = level.block_state(host, *cell);
             // The closest supported shape of vanilla's placement path: the state is
             // written in the planned cell and `setPlacedBy` runs in the player's turn.
-            if player
-                .place_block(host, level, *cell, state, false)
-                .is_err()
-            {
+            if player.place_block(host, level, *cell, state, true).is_err() {
                 if random {
                     tried.push(index);
                     continue;
@@ -2158,9 +2207,9 @@ fn place(
             }
             if !creative {
                 if take_items(host, player, item, 1) == 0 {
-                    if let Some(air) = host.block_state_id("minecraft:air") {
+                    if let Some(before) = before {
                         let flags = BlockUpdateFlags::NEIGHBORS | BlockUpdateFlags::CLIENTS;
-                        let _ = level.set_block(host, *cell, air, flags);
+                        let _ = level.set_block(host, *cell, before, flags);
                     }
                     source.remaining = 0;
                     continue 'cells;
@@ -2389,6 +2438,13 @@ impl runtime::ReplaceWorld for ReplacementWorld<'_> {
         {
             return false;
         }
+        if self
+            .host
+            .block_state_string(state)
+            .is_some_and(|state| runtime::is_two_part(&state))
+        {
+            return false;
+        }
         if let Some(fluid) = self.host.state_fluid_state(state)
             && !fluid.is_empty()
         {
@@ -2433,6 +2489,9 @@ fn replace_on_block(
     let off_block = host.item_block(off_item)?;
     let new_id = off_block.id(host);
     let new_state = host.block_state_id(&new_id)?;
+    if runtime::is_two_part(&host.block_state_string(new_state)?) {
+        return None;
+    }
     let creative = player.is_creative(host).unwrap_or(false);
     let options = runtime::PlanOptions {
         match_mode: match_option(event.stack),
@@ -2484,7 +2543,7 @@ fn replace_on_block(
         // The closest supported placement: the state is written in the cell
         // and `setPlacedBy` runs in the player's turn.
         if player
-            .place_block(host, level, *cell, new_state, false)
+            .place_block(host, level, *cell, new_state, true)
             .is_err()
         {
             continue;
@@ -2902,11 +2961,12 @@ pub struct Stick;
 #[mod_api::horizon_part]
 impl ItemPart for Stick {
     /// `ItemStack.useOn`: the stick's right click on a block, which runs once the
-    /// block itself let the click through. Answering consumes it; the client half
-    /// answers nothing, so its prediction never writes the world.
+    /// block itself let the click through. Answering consumes it. The client half
+    /// writes nothing but consumes the click too: otherwise it goes on to use the
+    /// stick in the air and to place the off-hand block, which act once more.
     fn use_on(&self, host: HostSide<'_>, event: &mut UseOnEvent<'_>) -> Option<InteractionResult> {
         let HostSide::Server(host) = host else {
-            return None;
+            return Some(InteractionResult::Consume);
         };
         use_on_block(host, event)
     }

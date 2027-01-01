@@ -406,6 +406,19 @@ pub fn next_upgrade<'a>(upgrades: &[&'a str]) -> Vec<&'a str> {
     }
 }
 
+/// The block a state's text names, without its properties.
+pub fn block_of(state: &str) -> &str {
+    state.split_once('[').map_or(state, |(block, _)| block)
+}
+
+/// Whether a state is one half of a block that stands in two cells (doors, beds,
+/// tall plants). Stairs, slabs and trapdoors say `top` and `bottom`.
+pub fn is_two_part(state: &str) -> bool {
+    ["half=lower", "half=upper", "part=head", "part=foot"]
+        .iter()
+        .any(|part| state.contains(part))
+}
+
 /// One cell a stick job changed, as the undo history keeps it: where, what
 /// stood there before the job wrote, what the job wrote, and the item one copy
 /// of the write cost (given back when the job is undone).
@@ -429,7 +442,7 @@ pub struct UndoJob {
     /// Whether the restore needs the world's guard (upstream
     /// `DestroySnapshot.canRestore`); a placement job's snapshots are always
     /// restorable (`PlaceSnapshot.canRestore` is `true`).
-    guarded: bool,
+    pub guarded: bool,
 }
 
 impl UndoJob {
@@ -3736,5 +3749,20 @@ mod tests {
         });
         assert!(!history.record(job, 0));
         assert!(history.is_empty());
+    }
+
+    #[test]
+    fn two_part_blocks_are_told_from_stairs() {
+        assert!(is_two_part("minecraft:oak_door[facing=north,half=upper]"));
+        assert!(is_two_part("minecraft:red_bed[facing=north,part=foot]"));
+        assert!(!is_two_part(
+            "minecraft:oak_stairs[half=top,shape=straight]"
+        ));
+        assert!(!is_two_part("minecraft:stone"));
+        assert_eq!(
+            block_of("minecraft:oak_door[half=upper]"),
+            "minecraft:oak_door"
+        );
+        assert_eq!(block_of("minecraft:stone"), "minecraft:stone");
     }
 }

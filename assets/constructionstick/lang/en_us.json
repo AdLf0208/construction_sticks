@@ -134,6 +134,8 @@
   "itemGroup.constructionstick.tab": "Construction Sticks",
   "key.constructionstick.category": "Construction Sticks",
   "key.constructionstick.change_direction": "Toggle Direction",
+  "key.constructionstick.change_match": "Toggle Match",
+  "key.constructionstick.change_replace": "Toggle Replace",
   "key.constructionstick.change_restriction": "Toggle Restriction",
   "key.constructionstick.change_upgrade": "Toggle Upgrade",
   "key.constructionstick.open_gui": "Open Stick Options",
