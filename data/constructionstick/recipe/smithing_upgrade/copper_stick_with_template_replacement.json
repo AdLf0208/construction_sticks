@@ -5,7 +5,8 @@
     "components": {
       "minecraft:custom_data": {
         "constructionstick:upgrades": [
-          "constructionstick:replacement"
+          "constructionstick:replacement",
+          "constructionstick:default"
         ]
       }
     },

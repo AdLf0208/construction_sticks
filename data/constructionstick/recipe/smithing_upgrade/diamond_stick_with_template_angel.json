@@ -5,7 +5,8 @@
     "components": {
       "minecraft:custom_data": {
         "constructionstick:upgrades": [
-          "constructionstick:angel"
+          "constructionstick:angel",
+          "constructionstick:default"
         ]
       }
     },

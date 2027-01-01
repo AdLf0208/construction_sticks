@@ -1,6 +1,9 @@
 {
   "values": [
-    "#c:relocation_not_supported",
+    {
+      "id": "#c:relocation_not_supported",
+      "required": false
+    },
     "#constructionstick:non_placable"
   ]
 }
